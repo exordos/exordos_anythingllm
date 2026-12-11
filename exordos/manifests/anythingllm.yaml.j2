@@ -1,0 +1,256 @@
+name: anythingllm
+tags:
+- user
+description: Self-hosted chat-with-your-documents (RAG) and AI-agent app for private, multi-user instances with built-in document ingestion.
+schema_version: 1
+version: "{{ version }}"
+api_version: v1
+requirements:
+  core:
+    from_version: "0.6.8"
+  ecosystem_realm:
+    from_version: "0.6.8"
+imports:
+  var_default_cores:
+    element: $core
+    kind: resource
+    link: $core.vs.variables.$default_cores
+  var_default_ram:
+    element: $core
+    kind: resource
+    link: $core.vs.variables.$default_ram
+  core_lb:
+    element: $core
+    kind: resource
+    link: $core.network.lb.$core_lb
+  var_realm_ingress_ipv4:
+    element: $ecosystem_realm
+    kind: resource
+    link: $core.vs.variables.$realm_ingress_ipv4
+resources:
+  $core.compute.nodes:
+    anythingllm_node:
+      name: anythingllm
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      cores: $anythingllm.imports.$var_default_cores:value
+      ram: $anythingllm.imports.$var_default_ram:value
+      disk_spec:
+        kind: disks
+        disks:
+        - size: 12
+          image: "{{ images.anythingllm }}"
+          label: root
+        - size: $core.vs.variables.$anythingllm_data_disk_size:value
+          label: data
+  $core.vs.variables:
+    anythingllm_realm_public_record:
+      name: anythingllm_realm_public_record
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+      tags: [user]
+    anythingllm_realm_ingress_ipv4:
+      name: anythingllm_realm_ingress_ipv4
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+    anythingllm_realm_public_scheme:
+      name: anythingllm_realm_public_scheme
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+    anythingllm_data_disk_size:
+      name: anythingllm_data_disk_size
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+  $core.vs.values:
+    anythingllm_realm_public_record:
+      name: anythingllm_realm_public_record
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      variable: $core.vs.variables.$anythingllm_realm_public_record:uuid
+      value: anythingllm
+    anythingllm_realm_ingress_ipv4:
+      name: anythingllm_realm_ingress_ipv4
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      variable: $core.vs.variables.$anythingllm_realm_ingress_ipv4:uuid
+      value: $anythingllm.imports.$var_realm_ingress_ipv4:value
+    anythingllm_realm_public_scheme:
+      name: anythingllm_realm_public_scheme
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      variable: $core.vs.variables.$anythingllm_realm_public_scheme:uuid
+      value: https
+    anythingllm_data_disk_size:
+      name: anythingllm data disk size
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      value: 10
+      variable: $core.vs.variables.$anythingllm_data_disk_size:uuid
+  $core.config.configs:
+    anythingllm_env:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      path: /etc/anythingllm/anythingllm.env
+      target:
+        kind: node
+        node: $core.compute.nodes.$anythingllm_node:uuid
+      owner: root
+      group: app
+      mode: '0640'
+      on_change:
+        kind: shell
+        command: systemctl restart 'exordos_srv_anythingllm-*'
+      body:
+        kind: text
+        content: |
+          f"
+          # External domain the instance is published on, if any; the realm address reaches the app as EXORDOS_PUBLIC_URL
+          # domain: the deployer's own domain - none yet; the address the realm publishes the application at is EXORDOS_PUBLIC_URL.
+          # Node environment; keep production
+          NODE_ENV=production
+          # JWT_EXPIRY: left unset - the app default session TTL is kept.
+          # HTTP port the web UI and API listen on
+          SERVER_PORT=3001
+          # Absolute directory for documents, the LanceDB vector store, models and uploads (server/storage is symlinked here, so the SQLite database lives here too)
+          STORAGE_DIR=/var/lib/anythingllm
+          # Internal port the document collector listens on; the server reaches it on 127.0.0.1 and both processes must use the same value
+          COLLECTOR_PORT=8888
+          # Version string shown in the UI; keep equal to the element version
+          DEPLOYMENT_VERSION=1.20.0
+          # Where the collector's bundled Chromium was installed at build time; must match the install command
+          PUPPETEER_CACHE_DIR=/opt/anythingllm-chrome
+          # Chromium launch args for the collector's link scraper: the app's documented setting for Linux hosts without CAP_SYS_ADMIN (the systemd units do not grant it).
+          ANYTHINGLLM_CHROMIUM_ARGS='--no-sandbox,--disable-setuid-sandbox'
+          # Runtime mode the official image uses (STORAGE_DIR-based paths, internal collector address)
+          ANYTHING_LLM_RUNTIME=docker
+          # Switched off (the plan's dependencies): PostHog telemetry.
+          DISABLE_TELEMETRY=true
+          # Switched off (the plan's dependencies): LLM chat provider (OpenAI, Anthropic, Gemini, Ollama, ...).
+          # LLM_PROVIDER: left unset - off without it.
+          # Switched off (the plan's dependencies): External embedding engine.
+          # EMBEDDING_ENGINE: left unset - off without it.
+          # Switched off (the plan's dependencies): External vector database (Pinecone, Chroma, Qdrant, Milvus, Weaviate, Astra, PGVector).
+          # VECTOR_DB: left unset - off without it.
+          # Switched off (the plan's dependencies): Agent web-search providers (SerpAPI, Tavily, Exa, ...).
+          # AGENT_SERPAPI_API_KEY: left unset - off without it.
+          # AGENT_TAVILY_API_KEY: left unset - off without it.
+          SIG_KEY='{$core.secret.passwords.$anythingllm_secret_sig_key:value}'
+          SIG_SALT='{$core.secret.passwords.$anythingllm_secret_sig_salt:value}'
+          AUTH_TOKEN='{$core.secret.passwords.$anythingllm_secret_auth_token:value}'
+          JWT_SECRET='{$core.secret.passwords.$anythingllm_secret_jwt_secret:value}'
+          # The address users open the application at, as the realm publishes it: its base URL, allowed hosts and origins.
+          EXORDOS_PUBLIC_URL='{$core.vs.variables.$anythingllm_realm_public_scheme:value}://{$core.dns.domains.records.$anythingllm_dns:full_name}'
+          "
+  $core.em.services:
+    anythingllm_server:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      name: anythingllm-server
+      path: /opt/anythingllm/exordos/images/run.sh server node index.js
+      user: app
+      target:
+        kind: node
+        node: $core.compute.nodes.$anythingllm_node:uuid
+      service_type:
+        kind: simple
+        count: 1
+      target_status: enabled
+    anythingllm_collector:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      name: anythingllm-collector
+      path: /opt/anythingllm/exordos/images/run.sh collector node index.js
+      user: app
+      target:
+        kind: node
+        node: $core.compute.nodes.$anythingllm_node:uuid
+      service_type:
+        kind: simple
+        count: 1
+      target_status: enabled
+  $anythingllm.imports.$core_lb.backend_pools:
+    anythingllm_ui_pool:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      parent: $anythingllm.imports.$core_lb:uuid
+      endpoints:
+      - kind: host
+        host: $core.compute.nodes.$anythingllm_node:default_network:ipv4
+        port: 3001
+        weight: 1
+  $core.dns.domains.records:
+    anythingllm_dns:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      domain: b8617d7e-7ad0-4bd3-9cf4-4ee2b7a886b8
+      type: A
+      record:
+        kind: A
+        name: $core.vs.variables.$anythingllm_realm_public_record:value
+        address: $core.vs.variables.$anythingllm_realm_ingress_ipv4:value
+  $anythingllm.imports.$core_lb.vhosts:
+    anythingllm_http:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      parent: $anythingllm.imports.$core_lb:uuid
+      domains:
+      - $core.dns.domains.records.$anythingllm_dns:full_name
+      protocol: http
+      port: 80
+  $core.network.lb.$core_lb.vhosts.$anythingllm_http.routes:
+    anythingllm_ui_route:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      parent: $core.network.lb.$core_lb.vhosts.$anythingllm_http:uuid
+      condition:
+        kind: prefix
+        value: /
+        allowed_ips:
+        - 0.0.0.0/0
+        actions:
+        - kind: backend
+          pool: $core.network.lb.$core_lb.backend_pools.$anythingllm_ui_pool:uuid
+          protocol:
+            kind: http
+        modifiers:
+        - kind: auto_header
+          headers:
+          - Host
+          - X-Forwarded-For
+          - X-Forwarded-Port
+          - X-Forwarded-Proto
+          - X-Forwarded-Prefix
+  $core.secret.passwords:
+    anythingllm_secret_sig_key:
+      name: anythingllm_secret_sig_key
+      description: anythingllm SIG_KEY
+      constructor:
+        kind: plain
+      method: AUTO_HEX
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+    anythingllm_secret_sig_salt:
+      name: anythingllm_secret_sig_salt
+      description: anythingllm SIG_SALT
+      constructor:
+        kind: plain
+      method: AUTO_HEX
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+    anythingllm_secret_auth_token:
+      name: anythingllm_secret_auth_token
+      description: anythingllm AUTH_TOKEN
+      constructor:
+        kind: plain
+      method: AUTO_HEX
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+    anythingllm_secret_jwt_secret:
+      name: anythingllm_secret_jwt_secret
+      description: anythingllm JWT_SECRET
+      constructor:
+        kind: plain
+      method: AUTO_HEX
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+exports:
+  var_anythingllm_realm_public_record:
+    link: $core.vs.variables.$anythingllm_realm_public_record
+  var_anythingllm_realm_ingress_ipv4:
+    link: $core.vs.variables.$anythingllm_realm_ingress_ipv4
+  var_anythingllm_realm_public_scheme:
+    link: $core.vs.variables.$anythingllm_realm_public_scheme
+  elementizer_publication_pool_anythingllm_ui_pool:
+    link: $core.network.lb.$core_lb.backend_pools.$anythingllm_ui_pool
